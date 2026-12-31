@@ -1,0 +1,60 @@
+diff --git a/src/app.rs b/src/app.rs
+index 45edf21..51ed106 100644
+--- a/src/app.rs
++++ b/src/app.rs
+@@ -1739,14 +1739,20 @@ impl App {
+         if idx == self.active {
+             return;
+         }
++        // Timing of each step, to find the slow tab.
++        let start = std::time::Instant::now();
+         self.with_active(|p, ctx| p.on_close(ctx));
++        let closed = start.elapsed();
+         self.glide = Default::default();
+         self.stop_glide();
+         // Before `on_open`: Search redraws from there.
+         self.slide_tab_dot = !matches!(self.tab_drag, Some((_, _, true))) && crate::ui::hover::animations_on();
+         self.active = idx;
+         self.with_active(|p, ctx| p.on_open(ctx));
++        let opened = start.elapsed();
+         self.redraw();
++        let drawn = start.elapsed();
++        log::debug(&format!("tab {id:?}: close {closed:?}, open {:?}, draw {:?}", opened - closed, drawn - opened));
+     }
+ 
+     /// Puts the open tab's dot at `dot` (DIP), or hides it.
+diff --git a/src/widgets/panel.rs b/src/widgets/panel.rs
+index 040c96f..bac4db4 100644
+--- a/src/widgets/panel.rs
++++ b/src/widgets/panel.rs
+@@ -81,6 +81,9 @@ pub enum WidgetAction {
+     OpenDrive(char),
+ }
+ 
++/// How long the drives' free space is kept before it is read again.
++const DRIVES_FRESH_MS: u64 = 60_000;
++
+ #[derive(Default)]
+ pub struct WidgetsPanel {
+     /// The place from the settings, as typed.
+@@ -97,6 +100,8 @@ pub struct WidgetsPanel {
+     asked: Option<u64>,
+     waiting: bool,
+     drives: Vec<Drive>,
++    /// When the drives were last read: a sleeping disk answers slowly.
++    drives_read: Option<u64>,
+     timer: Timer,
+     popups: Vec<PopupKind>,
+ }
+@@ -406,7 +411,10 @@ impl Panel for WidgetsPanel {
+     fn on_open(&mut self, ctx: &mut Ctx) {
+         self.follow(ctx);
+         self.ask(ctx);
+-        self.drives = drives::read();
++        if self.drives_read.is_none_or(|t| now_ms().saturating_sub(t) >= DRIVES_FRESH_MS) {
++            self.drives = drives::read();
++            self.drives_read = Some(now_ms());
++        }
+     }
+ 
+     fn on_close(&mut self, _ctx: &mut Ctx) {
